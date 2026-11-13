@@ -33,6 +33,8 @@ selfcontrol-cli schedule remove work
 
 One-off blocks on any day: `selfcontrol-cli schedule add --date fri --windows 10:00-12:00,14:00-16:30` (`--date` takes today, tomorrow, a weekday or 2026-11-20; one-offs are deleted once over).
 
+**Menu bar.** SelfControl puts an icon in the menu bar (a calendar, with a lock badge while a block is running). Its menu shows the running block and when it ends, then every scheduled window for the next 7 days. A closed lock means loosening that window needs your password, an open one means it doesn't yet (hover for when it locks). The menu only shows things; changes go through the Schedules window. With the icon on, closing SelfControl's last window leaves it running in the menu bar with no Dock icon. Turn the icon off, or turn on "Open SelfControl at login", in Preferences → General.
+
 **Passwords.** The daemon decides, and the rule is the same for the app, the CLI and agents. No password is needed to:
 
 - make blocking stricter with windows of at most 4 hours: start or extend a block, add sites, add or enable a schedule whose windows are 4 hours or less;
@@ -42,7 +44,7 @@ Everything else asks for an administrator password: loosening a schedule that's 
 
 **AI agents.** [`mcp/`](./mcp) has an MCP server so agents like Codex or Claude Code can start, plan, move and cancel focus blocks of a fixed site list, within the same rules: 4-hour windows, and nothing running or starting within 12 hours can be cancelled.
 
-Other fork changes: builds with Xcode 27 / the macOS 27 SDK (deployment target 12.0), Sparkle auto-updates are off (they would replace this build with upstream's), and Sentry crash reporting is removed. To build it yourself you need your own signing certificate: replace the team ID `ST2ZP3Y3L5` throughout the project, the Info.plists and `Daemon/SCDaemon.m`, then follow the build steps below (`git submodule update --init` first). The privileged helper only works when the app, CLI and daemon are all signed by the same team.
+Other fork changes: builds with Xcode 27 / the macOS 27 SDK (deployment target macOS 13.0), Sparkle auto-updates are off (they would replace this build with upstream's), and Sentry crash reporting is removed. To build it yourself you need your own signing certificate: replace the team ID `ST2ZP3Y3L5` throughout the project, the Info.plists and `Daemon/SCDaemon.m`, then follow the build steps below (`git submodule update --init` first). The privileged helper only works when the app, CLI and daemon are all signed by the same team.
 
 ## Credits
 

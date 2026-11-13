@@ -34,11 +34,19 @@
 #import <TransformerKit/NSValueTransformer+TransformerKit.h>
 #import "ScheduleWindowController.h"
 #import "SCScheduleUtilities.h"
+#import "StatusMenuController.h"
+
+// fork: user default. When on, SelfControl shows an icon in the menu bar and keeps running there
+// (without a Dock icon) after its last window closes, instead of quitting.
+static NSString* const kShowMenuBarIconKey = @"ShowMenuBarIcon";
+static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
 
 @interface AppController () {}
 
 @property (atomic, strong, readwrite) SCXPCClient* xpc;
 @property (nonatomic, strong) ScheduleWindowController* scheduleWindowController; // fork
+@property (nonatomic, strong, nullable) StatusMenuController* statusMenuController; // fork
+@property (nonatomic, assign) BOOL inBackground; // fork: running from the menu bar only, no windows or Dock icon
 
 @end
 
@@ -53,6 +61,7 @@
 
 		defaults_ = [NSUserDefaults standardUserDefaults];
 		[defaults_ registerDefaults: SCConstants.defaultUserDefaults];
+		[defaults_ registerDefaults: @{ kShowMenuBarIconKey: @YES }]; // fork
 
 		self.addingBlock = false;
 
@@ -181,11 +190,14 @@
 
 	BOOL blockWasOn = blockIsOn;
 	blockIsOn = [SCUIUtilities blockIsRunning];
+	self.statusMenuController.blockRunning = blockIsOn;
 
+	// fork: while running from the menu bar, don't pop windows up when a block starts or ends.
+	// Open SelfControl (menu bar or Dock) shows the right one.
 	if(blockIsOn) { // block is on
 		if(!blockWasOn) { // if we just switched states to on...
 			[self closeTimerWindow];
-			[self showTimerWindow];
+			if (!self.inBackground) [self showTimerWindow];
 			[initialWindow_ close];
 			[self closeDomainList];
             
@@ -199,12 +211,14 @@
 			// Makes sure the domain list will refresh when it comes back
 			[self closeDomainList];
 
-			NSWindow* mainWindow = [NSApp mainWindow];
-			// We don't necessarily want the initial window to be key and front,
-			// but no other message seems to show it properly.
-			[initialWindow_ makeKeyAndOrderFront: self];
-			// So we work around it and make key and front whatever was the main window
-			[mainWindow makeKeyAndOrderFront: self];
+			if (!self.inBackground) {
+				NSWindow* mainWindow = [NSApp mainWindow];
+				// We don't necessarily want the initial window to be key and front,
+				// but no other message seems to show it properly.
+				[initialWindow_ makeKeyAndOrderFront: self];
+				// So we work around it and make key and front whatever was the main window
+				[mainWindow makeKeyAndOrderFront: self];
+			}
             
             // make sure the dock badge is cleared
             [[NSApp dockTile] setBadgeLabel: nil];
@@ -243,7 +257,7 @@
 		}
 
 		// if block's off, and we haven't shown it yet, show the first-time modal
-		if (![defaults_ boolForKey: @"GetStartedShown"]) {
+		if (![defaults_ boolForKey: @"GetStartedShown"] && !self.inBackground) {
 			[defaults_ setBool: YES forKey: @"GetStartedShown"];
 			[self showGetStartedWindow: self];
 		}
@@ -352,7 +366,10 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification {
 	[NSApplication sharedApplication].delegate = self;
-    
+
+    // fork: launched as a login item with the menu bar icon on: start in the menu bar, with no windows
+    BOOL startInBackground = [self launchedAsLoginItem] && [defaults_ boolForKey: kShowMenuBarIconKey];
+
     [SCSentry startSentry: @"org.eyebeam.SelfControl"];
 
     settings_ = [SCSettings sharedSettings];
@@ -416,6 +433,19 @@
 	// it'll fix it and properly refresh the user interface.
 	blockIsOn = ![SCUIUtilities blockIsRunning];
 
+    // fork: menu bar icon
+    [self updateStatusItem];
+    [defaults_ addObserver: self forKeyPath: kShowMenuBarIconKey options: 0 context: kShowMenuBarIconContext];
+    [[NSNotificationCenter defaultCenter] addObserver: self
+                                             selector: @selector(windowWillClose:)
+                                                 name: NSWindowWillCloseNotification
+                                               object: nil];
+    if (startInBackground) {
+        // no state change to react to: that would show the start window (and notify that a block "ended")
+        blockIsOn = [SCUIUtilities blockIsRunning];
+        [self enterBackground];
+    }
+
 	// Change block duration slider for hidden user defaults settings
     blockDurationSlider_.maxDuration = [defaults_ integerForKey: @"MaxBlockLength"];
     [blockDurationSlider_ bindDurationToObject: [NSUserDefaultsController sharedUserDefaultsController]
@@ -475,12 +505,91 @@
 }
 
 - (IBAction)showSchedules:(id)sender {
+    [self leaveBackground];
     if (self.scheduleWindowController == nil) {
         self.scheduleWindowController = [[ScheduleWindowController alloc] initWithXPCClient: self.xpc];
     }
     [self.scheduleWindowController refresh];
     [self.scheduleWindowController showWindow: self];
     [self.scheduleWindowController.window makeKeyAndOrderFront: self];
+}
+
+#pragma mark - Menu bar (fork)
+
+- (void)updateStatusItem {
+    BOOL show = [defaults_ boolForKey: kShowMenuBarIconKey];
+    if (show && self.statusMenuController == nil) {
+        self.statusMenuController = [[StatusMenuController alloc] initWithTarget: self];
+    } else if (!show && self.statusMenuController != nil) {
+        [self.statusMenuController remove];
+        self.statusMenuController = nil;
+        // without the icon there'd be no way back in, so come out of the menu bar
+        if (self.inBackground) [self showMainWindow: self];
+    }
+}
+
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
+    if (context == kShowMenuBarIconContext) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updateStatusItem]; });
+    } else {
+        [super observeValueForKeyPath: keyPath ofObject: object change: change context: context];
+    }
+}
+
+- (BOOL)launchedAsLoginItem {
+    NSAppleEventDescriptor* event = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+    return event.eventID == kAEOpenApplication
+        && [event paramDescriptorForKeyword: keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem;
+}
+
+// Opens the timer window if a block is running, otherwise the start window.
+- (IBAction)showMainWindow:(id)sender {
+    [self leaveBackground];
+    [self refreshUserInterface];
+    if (blockIsOn) {
+        [self showTimerWindow];
+    } else {
+        [initialWindow_ makeKeyAndOrderFront: self];
+    }
+}
+
+- (void)enterBackground {
+    if (self.inBackground) return;
+    self.inBackground = YES;
+    [NSApp setActivationPolicy: NSApplicationActivationPolicyAccessory];
+}
+
+- (void)leaveBackground {
+    if (self.inBackground) {
+        self.inBackground = NO;
+        [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
+    }
+    if (@available(macOS 14.0, *)) {
+        [NSApp activate];
+    } else {
+        [NSApp activateIgnoringOtherApps: YES];
+    }
+}
+
+// When the user closes the last window, keep running in the menu bar.
+- (void)windowWillClose:(NSNotification*)notification {
+    // the window is still on screen until this returns
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // programmatic closes while the user's in another app (e.g. when a block starts) don't count
+        if (self.inBackground || !NSApp.isActive || ![self->defaults_ boolForKey: kShowMenuBarIconKey]) return;
+        for (NSWindow* window in NSApp.windows) {
+            // titled: skips the status item's own window, menus and tooltips
+            BOOL titled = (window.styleMask & NSWindowStyleMaskTitled) != 0;
+            if (titled && (window.isVisible || window.isMiniaturized)) return;
+        }
+        [self enterBackground];
+    });
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender hasVisibleWindows:(BOOL)hasVisibleWindows {
+    // Dock icon clicked, or the app opened again from Finder while running in the menu bar
+    if (!hasVisibleWindows) [self showMainWindow: self];
+    return YES;
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -522,6 +631,10 @@
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed: (NSApplication*) theApplication {
+	// fork: with the menu bar icon, we keep running there instead (see windowWillClose:)
+	if ([defaults_ boolForKey: kShowMenuBarIconKey])
+		return NO;
+
 	// Hack to make the application terminate after the last window is closed, but
 	// INCLUDE the HUD-style timer window.
 	if([[timerWindowController_ window] isVisible])
@@ -611,6 +724,10 @@
 }
 
 - (void)dealloc {
+	[defaults_ removeObserver: self forKeyPath: kShowMenuBarIconKey context: kShowMenuBarIconContext];
+	[[NSNotificationCenter defaultCenter] removeObserver: self
+													name: NSWindowWillCloseNotification
+												  object: nil];
 	[[NSNotificationCenter defaultCenter] removeObserver: self
 													name: @"SCConfigurationChangedNotification"
 												  object: nil];

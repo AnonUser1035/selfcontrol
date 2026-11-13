@@ -83,6 +83,10 @@
 // fork: show the recurring schedules window
 - (IBAction)showSchedules:(id)sender;
 
+// fork: show the timer window if a block is running, otherwise the start window
+// (also brings the app out of the menu bar)
+- (IBAction)showMainWindow:(id)sender;
+
 // Allocates a new TimerWindowController if necessary and opens the timer window.
 - (void)showTimerWindow;
 

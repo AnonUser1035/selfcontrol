@@ -1,6 +1,6 @@
 source 'https://github.com/CocoaPods/Specs.git'
 
-minVersion = '12.0'
+minVersion = '13.0'
 
 platform :osx, minVersion
 

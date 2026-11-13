@@ -229,12 +229,14 @@
     }
 }
 
-- (void)windowShouldClose:(NSNotification *)notification {
+- (BOOL)windowShouldClose:(NSWindow *)sender {
 	// Hack to make the application terminate after the last window is closed, but
 	// INCLUDE the HUD-style timer window.
-	if(![[self.appController initialWindow] isVisible]) {
+	// fork: unless it lives in the menu bar, where it keeps running (see AppController windowWillClose:)
+	if(![[self.appController initialWindow] isVisible] && ![[NSUserDefaults standardUserDefaults] boolForKey: @"ShowMenuBarIcon"]) {
 		[NSApp terminate: self];
 	}
+	return YES;
 }
 
 - (IBAction) addToBlock:(id)sender {
