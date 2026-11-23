@@ -42,6 +42,19 @@ extern NSInteger const SCPasswordlessMaxMinutes;
 // or while the schedule is active, it's locked.
 extern NSInteger const SCScheduleChangeNoticeMinutes;
 
+// keys of the dictionaries occurrencesForSchedule: returns, one per window (oldest first, skipped ones included):
+// start and end (NSDate), date ("yyyy-MM-dd", the day the window starts) and skipped (NSNumber, BOOL)
+extern NSString* const SCOccurrenceKeyStart;
+extern NSString* const SCOccurrenceKeyEnd;
+extern NSString* const SCOccurrenceKeyDate;
+extern NSString* const SCOccurrenceKeySkipped;
+
+typedef NS_ENUM(NSInteger, SCScheduleRetimeScope) {
+    SCScheduleRetimeOccurrence, // only the window starting on the given day. A recurring schedule skips that day
+                                //   and gets a one-off copy at the new time.
+    SCScheduleRetimeSeries      // every window of the schedule: its days and times shift by the same amount
+};
+
 @interface SCScheduleUtilities : NSObject
 
 + (NSMutableDictionary*)scheduleWithName:(nullable NSString*)name
@@ -100,6 +113,23 @@ extern NSInteger const SCScheduleChangeNoticeMinutes;
 
 // length of one window in minutes (handles windows that cross midnight)
 + (NSInteger)windowMinutesForSchedule:(NSDictionary*)schedule;
+
+// for calendars: every window of an enabled schedule that overlaps [from, to), including skipped ones (see SCOccurrenceKey*)
++ (NSArray<NSDictionary*>*)occurrencesForSchedule:(NSDictionary*)schedule overlappingFrom:(NSDate*)from to:(NSDate*)to;
+
+// `schedules` with the window of `scheduleID` that starts on `dateString` moved and/or resized to [newStart, newEnd).
+// One-offs ignore `scope`. Returns nil (and sets `error`) if the schedule is gone or the new window isn't
+// between 1 minute and 1 day long. Doesn't check the change rules; the caller (and the daemon) do that.
++ (nullable NSArray<NSDictionary*>*)schedules:(NSArray<NSDictionary*>*)schedules
+                         byRetimingScheduleID:(NSString*)scheduleID
+                                 occurrenceOn:(NSString*)dateString
+                                      toStart:(NSDate*)newStart
+                                          end:(NSDate*)newEnd
+                                        scope:(SCScheduleRetimeScope)scope
+                                        error:(NSError* _Nullable * _Nullable)error;
+
+// adds or removes `dateString` from a recurring schedule's skip dates
++ (NSDictionary*)schedule:(NSDictionary*)schedule bySettingSkipped:(BOOL)skipped onDateString:(NSString*)dateString;
 
 // YES if the change can be made without the admin password:
 //  - nothing it takes away (a removed/disabled schedule, a shortened or skipped window, removed sites) falls within

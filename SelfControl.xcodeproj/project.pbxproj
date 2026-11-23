@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		3B9F2A6858979EF03A280794 /* ScheduleWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = F901DD792F29E860E36A07FB /* ScheduleWindowController.m */; };
 		E2F3292DA44F7736DC80A121 /* StatusMenuController.m in Sources */ = {isa = PBXBuildFile; fileRef = FC380A56590D25DE7E5E68F8 /* StatusMenuController.m */; };
+		B10068B785895CACA6546238 /* CalendarPanelController.m in Sources */ = {isa = PBXBuildFile; fileRef = 87E05ABDCA646FA5E1A50D48 /* CalendarPanelController.m */; };
+		3324D3A4CA9E087846D9C5F9 /* SCWeekCalendarView.m in Sources */ = {isa = PBXBuildFile; fileRef = 0507521ED282808FB0DAE484 /* SCWeekCalendarView.m */; };
 		5E6BEEBB5C6E29DADDB344CF /* libPods-selfcontrol-cli.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C85A094F15E20A0DB58665A8 /* libPods-selfcontrol-cli.a */; };
 		63BAC9E58A69B15D342B0E29 /* libPods-org.eyebeam.selfcontrold.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BF3973D41997900DF147B24 /* libPods-org.eyebeam.selfcontrold.a */; };
 		8CA8987104D2956493D6AF6B /* Pods_SelfControl_SelfControlTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F41DEF1E3926B4CF3AE2B76C /* Pods_SelfControl_SelfControlTests.framework */; };
@@ -558,6 +560,10 @@
 		CA50F569D374B385DF9FAB8F /* ScheduleWindowController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = ScheduleWindowController.h; sourceTree = "<group>"; };
 		D8FF7FE0FF8F31C79DBD16BA /* StatusMenuController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = StatusMenuController.h; sourceTree = "<group>"; };
 		FC380A56590D25DE7E5E68F8 /* StatusMenuController.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = StatusMenuController.m; sourceTree = "<group>"; };
+		80CC0734F46C12451F3A03DC /* CalendarPanelController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = CalendarPanelController.h; sourceTree = "<group>"; };
+		87E05ABDCA646FA5E1A50D48 /* CalendarPanelController.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = CalendarPanelController.m; sourceTree = "<group>"; };
+		D0BF164EBB5E7E59C13DBEDA /* SCWeekCalendarView.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = SCWeekCalendarView.h; sourceTree = "<group>"; };
+		0507521ED282808FB0DAE484 /* SCWeekCalendarView.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = SCWeekCalendarView.m; sourceTree = "<group>"; };
 		CB0EEF5D20FD8CE00024D27B /* SelfControlTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SelfControlTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CB0EEF6120FD8CE00024D27B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		CB0EEF7720FE49020024D27B /* SCUtilityTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = SCUtilityTests.m; sourceTree = "<group>"; };
@@ -1618,6 +1624,10 @@
 				F901DD792F29E860E36A07FB /* ScheduleWindowController.m */,
 				D8FF7FE0FF8F31C79DBD16BA /* StatusMenuController.h */,
 				FC380A56590D25DE7E5E68F8 /* StatusMenuController.m */,
+				80CC0734F46C12451F3A03DC /* CalendarPanelController.h */,
+				87E05ABDCA646FA5E1A50D48 /* CalendarPanelController.m */,
+				D0BF164EBB5E7E59C13DBEDA /* SCWeekCalendarView.h */,
+				0507521ED282808FB0DAE484 /* SCWeekCalendarView.m */,
 			);
 			name = SelfControl;
 			sourceTree = "<group>";
@@ -3824,6 +3834,8 @@
 				FBC96D76E3D1F5B9AE6F8261 /* SCScheduleUtilities.m in Sources */,
 				3B9F2A6858979EF03A280794 /* ScheduleWindowController.m in Sources */,
 				E2F3292DA44F7736DC80A121 /* StatusMenuController.m in Sources */,
+				B10068B785895CACA6546238 /* CalendarPanelController.m in Sources */,
+				3324D3A4CA9E087846D9C5F9 /* SCWeekCalendarView.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -2,22 +2,30 @@
 //  StatusMenuController.h
 //  SelfControl
 //
-//  fork: the menu bar icon. Its menu shows whether a block is running and the scheduled
-//  blocks coming up in the next week. It's read-only on purpose: loosening a schedule
-//  stays in the Schedules window, a few clicks further away.
+//  fork: the menu bar icon. Clicking it opens a panel (CalendarPanelController) with the running block,
+//  a way to start or extend one, and a calendar of today's (or the week's) blocks. Right-clicking it shows
+//  a short menu instead.
 //
 
 #import <Cocoa/Cocoa.h>
+#import "CalendarPanelController.h"
+
+@class SCXPCClient;
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface StatusMenuController : NSObject <NSMenuDelegate>
+@interface StatusMenuController : NSObject
 
-// `target` handles the menu's showMainWindow: and showSchedules: actions
-- (instancetype)initWithTarget:(id)target;
+- (instancetype)initWithTarget:(id<SCMenuBarTarget>)target xpc:(SCXPCClient*)xpc;
 
 // switches the icon between idle and blocking
 @property (nonatomic, assign) BOOL blockRunning;
+
+// re-reads block and schedule state (call when the daemon says something changed)
+- (void)refresh;
+
+// opens the panel
+- (void)showPanel;
 
 // takes the icon out of the menu bar
 - (void)remove;

@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 // re-read schedules from the secured settings and redraw
 - (void)refresh;
 
+// selects that schedule's row (e.g. when opened from a block in the menu bar calendar)
+- (void)selectScheduleWithID:(NSString*)scheduleID;
+
 @end
 
 NS_ASSUME_NONNULL_END

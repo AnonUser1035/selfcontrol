@@ -351,6 +351,121 @@ static NSInteger const kMinutesPerDay = 24 * 60;
     return ((end - start) % kMinutesPerDay + kMinutesPerDay) % kMinutesPerDay;
 }
 
+#pragma mark - Calendar editing
+
+NSString* const SCOccurrenceKeyStart = @"start";
+NSString* const SCOccurrenceKeyEnd = @"end";
+NSString* const SCOccurrenceKeyDate = @"date";
+NSString* const SCOccurrenceKeySkipped = @"skipped";
+
++ (NSArray<NSDictionary*>*)occurrencesForSchedule:(NSDictionary*)schedule overlappingFrom:(NSDate*)from to:(NSDate*)to {
+    NSMutableDictionary* unskipped = [schedule mutableCopy];
+    [unskipped removeObjectForKey: SCScheduleKeySkipDates];
+    NSSet* skipDates = [NSSet setWithArray: [self skipDatesForSchedule: schedule]];
+
+    NSMutableArray* occurrences = [NSMutableArray array];
+    for (NSArray<NSDate*>* window in [self windowsForSchedule: unskipped overlappingFrom: from to: to]) {
+        NSString* day = [self dateStringForDate: window[0]];
+        [occurrences addObject: @{
+            SCOccurrenceKeyStart: window[0],
+            SCOccurrenceKeyEnd: window[1],
+            SCOccurrenceKeyDate: day,
+            SCOccurrenceKeySkipped: @([skipDates containsObject: day])
+        }];
+    }
+    return occurrences;
+}
+
++ (NSDictionary*)schedule:(NSDictionary*)schedule bySettingSkipped:(BOOL)skipped onDateString:(NSString*)dateString {
+    NSMutableOrderedSet* skips = [NSMutableOrderedSet orderedSetWithArray: [self skipDatesForSchedule: schedule]];
+    if (skipped) [skips addObject: dateString]; else [skips removeObject: dateString];
+    NSMutableDictionary* changed = [schedule mutableCopy];
+    if (skips.count > 0) {
+        changed[SCScheduleKeySkipDates] = [skips.array sortedArrayUsingSelector: @selector(compare:)];
+    } else {
+        [changed removeObjectForKey: SCScheduleKeySkipDates];
+    }
+    return changed;
+}
+
++ (NSArray<NSDictionary*>*)schedules:(NSArray<NSDictionary*>*)schedules
+                byRetimingScheduleID:(NSString*)scheduleID
+                        occurrenceOn:(NSString*)dateString
+                             toStart:(NSDate*)newStart
+                                 end:(NSDate*)newEnd
+                               scope:(SCScheduleRetimeScope)scope
+                               error:(NSError**)error {
+    NSDictionary* schedule = [self scheduleWithID: scheduleID inSchedules: schedules];
+    NSDate* oldDay = [self dateForDateString: dateString];
+    if (schedule == nil || oldDay == nil) {
+        if (error != NULL) *error = [self errorWithCode: 40 description: @"That block doesn't exist any more."];
+        return nil;
+    }
+    NSTimeInterval length = [newEnd timeIntervalSinceDate: newStart];
+    if (length < 60 || length >= 24 * 60 * 60) {
+        if (error != NULL) *error = [self errorWithCode: 41 description: @"A block has to be shorter than a day."];
+        return nil;
+    }
+
+    NSCalendar* cal = [self calendar];
+    NSDateComponents* startComps = [cal components: NSCalendarUnitHour | NSCalendarUnitMinute fromDate: newStart];
+    NSDateComponents* endComps = [cal components: NSCalendarUnitHour | NSCalendarUnitMinute fromDate: newEnd];
+    NSInteger startMinute = startComps.hour * 60 + startComps.minute;
+    NSInteger endMinute = endComps.hour * 60 + endComps.minute;
+    if (startMinute == endMinute) {
+        // only possible around a DST change
+        if (error != NULL) *error = [self errorWithCode: 41 description: @"A block has to be shorter than a day."];
+        return nil;
+    }
+    NSString* newDate = [self dateStringForDate: newStart];
+
+    NSMutableArray* updated = [schedules mutableCopy];
+    NSUInteger index = [updated indexOfObjectIdenticalTo: schedule];
+
+    if ([self isOneOffSchedule: schedule]) {
+        NSMutableDictionary* changed = [schedule mutableCopy];
+        changed[SCScheduleKeyDate] = newDate;
+        changed[SCScheduleKeyStartMinute] = @(startMinute);
+        changed[SCScheduleKeyEndMinute] = @(endMinute);
+        updated[index] = changed;
+        return updated;
+    }
+
+    if (scope == SCScheduleRetimeOccurrence) {
+        updated[index] = [self schedule: schedule bySettingSkipped: YES onDateString: dateString];
+        NSMutableDictionary* oneOff = [self oneOffScheduleWithName: schedule[SCScheduleKeyName]
+                                                              date: newDate
+                                                       startMinute: startMinute
+                                                         endMinute: endMinute
+                                                         blocklist: schedule[SCScheduleKeyBlocklist] ?: @[]
+                                                     blockSettings: schedule[SCScheduleKeyBlockSettings] ?: @{}];
+        [updated insertObject: oneOff atIndex: index + 1];
+        return updated;
+    }
+
+    // the whole series: every window moves by the same number of days, so its weekdays (and skipped days) do too
+    NSInteger dayShift = [cal components: NSCalendarUnitDay fromDate: oldDay toDate: [cal startOfDayForDate: newStart] options: 0].day;
+    NSMutableArray* weekdays = [NSMutableArray array];
+    for (NSNumber* day in [self normalizedWeekdays: schedule[SCScheduleKeyWeekdays]]) {
+        [weekdays addObject: @((((day.integerValue - 1 + dayShift) % 7) + 7) % 7 + 1)];
+    }
+    NSMutableArray* skips = [NSMutableArray array];
+    for (NSString* skip in [self skipDatesForSchedule: schedule]) {
+        NSDate* skipDay = [self dateForDateString: skip];
+        if (skipDay == nil) continue;
+        [skips addObject: [self dateStringForDate: [self dateOnDay: skipDay dayOffset: dayShift minute: 12 * 60 calendar: cal]]];
+    }
+
+    NSMutableDictionary* changed = [schedule mutableCopy];
+    changed[SCScheduleKeyWeekdays] = [self normalizedWeekdays: weekdays];
+    changed[SCScheduleKeyStartMinute] = @(startMinute);
+    changed[SCScheduleKeyEndMinute] = @(endMinute);
+    if (skips.count > 0) changed[SCScheduleKeySkipDates] = [skips sortedArrayUsingSelector: @selector(compare:)];
+    else [changed removeObjectForKey: SCScheduleKeySkipDates];
+    updated[index] = changed;
+    return updated;
+}
+
 // pieces of `windows` not covered by any window in `cover`
 static NSArray<NSArray<NSDate*>*>* SCSubtractWindows(NSArray<NSArray<NSDate*>*>* windows, NSArray<NSArray<NSDate*>*>* cover) {
     NSMutableArray* result = [NSMutableArray array];

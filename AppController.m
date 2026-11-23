@@ -35,13 +35,16 @@
 #import "ScheduleWindowController.h"
 #import "SCScheduleUtilities.h"
 #import "StatusMenuController.h"
+#include <utmpx.h>
 
 // fork: user default. When on, SelfControl shows an icon in the menu bar and keeps running there
 // (without a Dock icon) after its last window closes, instead of quitting.
 static NSString* const kShowMenuBarIconKey = @"ShowMenuBarIcon";
 static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
+// fork: user default, set once SelfControl has added itself to the login items, so turning that off sticks
+static NSString* const kOpenAtLoginSetUpKey = @"OpenAtLoginSetUp";
 
-@interface AppController () {}
+@interface AppController () <SCMenuBarTarget>
 
 @property (atomic, strong, readwrite) SCXPCClient* xpc;
 @property (nonatomic, strong) ScheduleWindowController* scheduleWindowController; // fork
@@ -307,8 +310,9 @@ static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
         [domainListWindowController_ refreshDomainList];
     }
     
-    // let the schedules window know (fork)
+    // let the schedules window and the menu bar panel know (fork)
     [self.scheduleWindowController refresh];
+    [self.statusMenuController refresh];
 
     // let the timer window know!
     if (timerWindowController_ != nil) {
@@ -368,7 +372,8 @@ static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
 	[NSApplication sharedApplication].delegate = self;
 
     // fork: launched as a login item with the menu bar icon on: start in the menu bar, with no windows
-    BOOL startInBackground = [self launchedAsLoginItem] && [defaults_ boolForKey: kShowMenuBarIconKey];
+    BOOL startInBackground = ([self launchedAsLoginItem] || [self launchedJustAfterLogin]) && [defaults_ boolForKey: kShowMenuBarIconKey];
+    [self setUpOpenAtLoginOnce];
 
     [SCSentry startSentry: @"org.eyebeam.SelfControl"];
 
@@ -504,6 +509,11 @@ static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
     [blocklistTeaserLabel_ setContentCompressionResistancePriority: NSLayoutPriorityDefaultLow forOrientation: NSLayoutConstraintOrientationHorizontal];
 }
 
+- (void)showSchedulesSelectingScheduleID:(NSString*)scheduleID {
+    [self showSchedules: self];
+    if (scheduleID != nil) [self.scheduleWindowController selectScheduleWithID: scheduleID];
+}
+
 - (IBAction)showSchedules:(id)sender {
     [self leaveBackground];
     if (self.scheduleWindowController == nil) {
@@ -519,7 +529,7 @@ static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
 - (void)updateStatusItem {
     BOOL show = [defaults_ boolForKey: kShowMenuBarIconKey];
     if (show && self.statusMenuController == nil) {
-        self.statusMenuController = [[StatusMenuController alloc] initWithTarget: self];
+        self.statusMenuController = [[StatusMenuController alloc] initWithTarget: self xpc: self.xpc];
     } else if (!show && self.statusMenuController != nil) {
         [self.statusMenuController remove];
         self.statusMenuController = nil;
@@ -534,6 +544,41 @@ static void* kShowMenuBarIconContext = &kShowMenuBarIconContext;
     } else {
         [super observeValueForKeyPath: keyPath ofObject: object change: change context: context];
     }
+}
+
+// Opens SelfControl at login, so the menu bar icon is always there. Done once, the first time this build runs
+// from an Applications folder; after that the "Open SelfControl at login" preference is the user's call.
+- (void)setUpOpenAtLoginOnce {
+    if ([defaults_ boolForKey: kOpenAtLoginSetUpKey]) return;
+    NSString* bundlePath = [NSBundle mainBundle].bundlePath;
+    NSString* userApplications = [NSHomeDirectory() stringByAppendingPathComponent: @"Applications/"];
+    if (![bundlePath hasPrefix: @"/Applications/"] && ![bundlePath hasPrefix: userApplications]) return; // e.g. a dev build
+
+    SMAppService* service = [SMAppService mainAppService];
+    NSError* error = nil;
+    if (service.status == SMAppServiceStatusEnabled || [service registerAndReturnError: &error]) {
+        [defaults_ setBool: YES forKey: kOpenAtLoginSetUpKey];
+    } else {
+        NSLog(@"Couldn't add SelfControl to the login items (will try again next launch): %@", error);
+    }
+}
+
+// The login-item Apple event isn't always there for apps opened by SMAppService, so also count a launch
+// within a couple of minutes of the user logging in at the console.
+- (BOOL)launchedJustAfterLogin {
+    const char* user = NSUserName().UTF8String;
+    NSDate* loginDate = nil;
+    setutxent();
+    struct utmpx* entry;
+    while ((entry = getutxent()) != NULL) {
+        if (entry->ut_type != USER_PROCESS) continue;
+        if (strncmp(entry->ut_line, "console", sizeof(entry->ut_line)) != 0) continue;
+        if (strncmp(entry->ut_user, user, sizeof(entry->ut_user)) != 0) continue;
+        NSDate* date = [NSDate dateWithTimeIntervalSince1970: entry->ut_tv.tv_sec];
+        if (loginDate == nil || [date compare: loginDate] == NSOrderedDescending) loginDate = date;
+    }
+    endutxent();
+    return loginDate != nil && [[NSDate date] timeIntervalSinceDate: loginDate] < 120;
 }
 
 - (BOOL)launchedAsLoginItem {
