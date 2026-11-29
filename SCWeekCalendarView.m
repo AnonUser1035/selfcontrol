@@ -27,12 +27,16 @@ typedef NS_ENUM(NSInteger, SCDragMode) {
 };
 
 static NSCalendar* SCCalendar(void) {
-    // Gregorian in the system time zone, like SCScheduleUtilities, but with the user's first day of the week
-    NSCalendar* calendar = [[NSCalendar alloc] initWithCalendarIdentifier: NSCalendarIdentifierGregorian];
-    calendar.timeZone = [NSTimeZone systemTimeZone];
+    // Gregorian in the current time zone, like SCScheduleUtilities, but with the user's first day of the week
+    NSCalendar* calendar = [SCScheduleUtilities currentCalendar];
     calendar.locale = [NSLocale currentLocale];
     calendar.firstWeekday = [NSCalendar currentCalendar].firstWeekday;
     return calendar;
+}
+
+// cached formatters keep the time zone they were made with
+static void SCFollowTimeZone(id formatter, NSTimeZone* zone) {
+    if (![[formatter timeZone] isEqualToTimeZone: zone]) [formatter setTimeZone: zone];
 }
 
 static NSDate* SCLaterDate(NSDate* a, NSDate* b) { return [a laterDate: b]; }
@@ -49,8 +53,11 @@ NSString* SCTimeRangeString(NSDate* start, NSDate* end) {
         time.dateStyle = NSDateFormatterNoStyle;
         time.timeStyle = NSDateFormatterShortStyle;
     });
+    NSCalendar* calendar = [SCScheduleUtilities currentCalendar];
+    SCFollowTimeZone(interval, calendar.timeZone);
+    SCFollowTimeZone(time, calendar.timeZone);
     // the interval formatter adds full dates when the range crosses midnight; a block is always shorter than a day
-    if ([[NSCalendar currentCalendar] isDate: start inSameDayAsDate: end]) return [interval stringFromDate: start toDate: end];
+    if ([calendar isDate: start inSameDayAsDate: end]) return [interval stringFromDate: start toDate: end];
     return [NSString stringWithFormat: @"%@ – %@", [time stringFromDate: start], [time stringFromDate: end]];
 }
 static NSDate* SCEarlierDate(NSDate* a, NSDate* b) { return [a earlierDate: b]; }
@@ -119,7 +126,6 @@ NSString* SCTitleForSchedule(NSDictionary* schedule) {
 
 @interface SCWeekCalendarView () <NSViewToolTipOwner>
 
-@property (nonatomic, strong) NSCalendar* calendar;
 @property (nonatomic, copy) NSArray<SCEventSegment*>* segments;
 
 @property (nonatomic, assign) SCDragMode dragMode;
@@ -197,6 +203,13 @@ NSString* SCTitleForSchedule(NSDictionary* schedule) {
 
 - (void)setNow:(NSDate*)now {
     _now = now;
+    [self setNeedsDisplay: YES];
+}
+
+- (void)setCalendar:(NSCalendar*)calendar {
+    if (calendar == nil || [calendar isEqual: _calendar]) return;
+    _calendar = calendar;
+    [self rebuildSegments];
     [self setNeedsDisplay: YES];
 }
 
@@ -382,6 +395,7 @@ NSString* SCTitleForSchedule(NSDictionary* schedule) {
         formatter = [NSDateFormatter new];
         formatter.dateFormat = [NSDateFormatter dateFormatFromTemplate: @"j" options: 0 locale: [NSLocale currentLocale]];
     });
+    SCFollowTimeZone(formatter, self.calendar.timeZone);
     return formatter;
 }
 
@@ -835,6 +849,7 @@ NSString* SCTitleForSchedule(NSDictionary* schedule) {
         case SCCalendarEventStateUnlocked: break;
     }
     NSDateFormatter* day = [NSDateFormatter new];
+    day.timeZone = self.calendar.timeZone;
     day.dateFormat = [NSDateFormatter dateFormatFromTemplate: @"EEEEMMMMd" options: 0 locale: [NSLocale currentLocale]];
     return [NSString stringWithFormat: @"%@, %@, %@%@", event.title, [day stringFromDate: event.start], [self timeRangeFrom: event.start to: event.end], state];
 }
@@ -870,7 +885,6 @@ NSString* SCTitleForSchedule(NSDictionary* schedule) {
 static NSInteger const kWeekDays = 7;
 
 @implementation SCWeekHeaderView {
-    NSCalendar* _calendar;
     NSDateFormatter* _weekdayFormatter;
 }
 
@@ -882,6 +896,7 @@ static NSInteger const kWeekDays = 7;
         _firstDay = [_calendar startOfDayForDate: _now];
         if (@available(macOS 14.0, *)) self.clipsToBounds = YES;
         _weekdayFormatter = [NSDateFormatter new];
+        _weekdayFormatter.timeZone = _calendar.timeZone;
         _weekdayFormatter.dateFormat = [NSDateFormatter dateFormatFromTemplate: @"EEE" options: 0 locale: [NSLocale currentLocale]];
     }
     return self;
@@ -898,6 +913,13 @@ static NSInteger const kWeekDays = 7;
 
 - (void)setNow:(NSDate*)now {
     _now = now;
+    [self setNeedsDisplay: YES];
+}
+
+- (void)setCalendar:(NSCalendar*)calendar {
+    if (calendar == nil || [calendar isEqual: _calendar]) return;
+    _calendar = calendar;
+    _weekdayFormatter.timeZone = calendar.timeZone;
     [self setNeedsDisplay: YES];
 }
 

@@ -37,6 +37,8 @@ typedef NS_ENUM(NSInteger, SCCalendarEventState) {
 @property (nonatomic, copy, nullable) NSDictionary* schedule; // nil for the running block itself
 @property (nonatomic, copy, nullable) NSString* dateString;   // the day this window starts ("yyyy-MM-dd")
 @property (nonatomic, assign) BOOL isRunningBlock;            // the part of a running block no scheduled window covers
+@property (nonatomic, assign) BOOL historical;                // from the block history: something that already happened
+@property (nonatomic, assign) NSInteger siteCount;            // historical events: how many sites it blocked (0 if unknown)
 
 // what dragging may change. Limits are inclusive; nil means no limit beyond "not in the past".
 @property (nonatomic, assign) BOOL movable;
@@ -63,6 +65,8 @@ typedef NS_ENUM(NSInteger, SCCalendarEventState) {
 @interface SCWeekCalendarView : NSView
 
 @property (nonatomic, weak, nullable) id<SCWeekCalendarViewDelegate> delegate;
+// lays out days and hours. The owner hands over a new one when the time zone changes (see SCScheduleUtilities).
+@property (nonatomic, strong) NSCalendar* calendar;
 @property (nonatomic, strong) NSDate* firstDay;               // local midnight of the first day shown
 @property (nonatomic, assign) NSInteger dayCount;             // 1 (day view) or 7 (week view)
 @property (nonatomic, copy) NSArray<SCCalendarEvent*>* events; // setting this also drops any pending change
@@ -83,6 +87,7 @@ typedef NS_ENUM(NSInteger, SCCalendarEventState) {
 
 // the row of day names above the week grid; clicking one opens that day
 @interface SCWeekHeaderView : NSView
+@property (nonatomic, strong) NSCalendar* calendar;
 @property (nonatomic, strong) NSDate* firstDay;
 @property (nonatomic, copy, nullable) void (^onSelectDay)(NSDate* day);
 @property (nonatomic, strong) NSDate* now;

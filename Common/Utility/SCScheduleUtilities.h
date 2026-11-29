@@ -57,6 +57,13 @@ typedef NS_ENUM(NSInteger, SCScheduleRetimeScope) {
 
 @interface SCScheduleUtilities : NSObject
 
+// Schedules are wall-clock times in the Mac's *current* time zone. Long-running processes (the daemon, the menu bar
+// app) must not use a time zone cached from when they launched, or after travelling they read and write schedules an
+// hour or more off. These pick up time zone changes on every call; use them instead of +[NSTimeZone systemTimeZone]
+// or a calendar kept around from earlier.
++ (NSTimeZone*)currentTimeZone;
++ (NSCalendar*)currentCalendar; // Gregorian, in currentTimeZone
+
 + (NSMutableDictionary*)scheduleWithName:(nullable NSString*)name
                                 weekdays:(NSArray<NSNumber*>*)weekdays
                              startMinute:(NSInteger)startMinute
@@ -102,6 +109,13 @@ typedef NS_ENUM(NSInteger, SCScheduleRetimeScope) {
 // also drops skip dates whose window is long over
 + (NSArray<NSDictionary*>*)schedulesByPruningExpired:(nullable NSArray*)schedules atDate:(NSDate*)date;
 + (NSString*)dateStringForDate:(NSDate*)date;          // local "yyyy-MM-dd"
+// a one-off for the window [start, end): its date and wall-clock minutes all come from one calendar in the current
+// time zone, the same one the daemon reads them back with. Use this rather than converting dates by hand.
++ (NSMutableDictionary*)oneOffScheduleWithName:(nullable NSString*)name
+                                         start:(NSDate*)start
+                                           end:(NSDate*)end
+                                     blocklist:(NSArray<NSString*>*)blocklist
+                                 blockSettings:(NSDictionary*)blockSettings;
 // "today", "tomorrow", a weekday ("fri", "friday": the next one, today included; "next fri": a week after that) or "yyyy-MM-dd"
 + (nullable NSString*)dateStringFromUserString:(NSString*)string atDate:(NSDate*)now;
 + (nullable NSDate*)dateForDateString:(NSString*)string; // local midnight of a "yyyy-MM-dd" string
@@ -127,6 +141,9 @@ typedef NS_ENUM(NSInteger, SCScheduleRetimeScope) {
                                           end:(NSDate*)newEnd
                                         scope:(SCScheduleRetimeScope)scope
                                         error:(NSError* _Nullable * _Nullable)error;
+
+// the parts of `windows` (each @[start, end]) that none of `cover` overlaps
++ (NSArray<NSArray<NSDate*>*>*)windows:(NSArray<NSArray<NSDate*>*>*)windows bySubtracting:(NSArray<NSArray<NSDate*>*>*)cover;
 
 // adds or removes `dateString` from a recurring schedule's skip dates
 + (NSDictionary*)schedule:(NSDictionary*)schedule bySettingSkipped:(BOOL)skipped onDateString:(NSString*)dateString;

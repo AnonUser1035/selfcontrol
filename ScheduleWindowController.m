@@ -38,9 +38,9 @@ static NSTextField* SCLabel(NSString* text, CGFloat size, NSFontWeight weight, N
     return label;
 }
 
+// in the current time zone (the app can run for days, across a time zone change)
 static NSCalendar* SCLocalCalendar(void) {
-    NSCalendar* calendar = [[NSCalendar alloc] initWithCalendarIdentifier: NSCalendarIdentifierGregorian];
-    calendar.timeZone = [NSTimeZone systemTimeZone];
+    NSCalendar* calendar = [SCScheduleUtilities currentCalendar];
     calendar.locale = [NSLocale currentLocale];
     calendar.firstWeekday = [NSCalendar currentCalendar].firstWeekday;
     return calendar;
@@ -167,6 +167,8 @@ static CGFloat const kSheetInset = 20;
     }
 
     _datePicker = [NSDatePicker new];
+    _datePicker.calendar = calendar; // same zone that SCScheduleUtilities reads the picked day in
+    _datePicker.timeZone = calendar.timeZone;
     _datePicker.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
     _datePicker.datePickerElements = NSDatePickerElementFlagYearMonthDay;
     _datePicker.minDate = [calendar startOfDayForDate: [NSDate date]];

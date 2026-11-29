@@ -665,6 +665,10 @@ def handle(message):
             send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Unknown tool: %s" % params.get("name")}})
             return
         try:
+            # This server can run for days. Re-read the Mac's time zone before every call, so local times here
+            # match the CLI and daemon (which read them in the current zone) after the user travels.
+            if hasattr(time, "tzset"):
+                time.tzset()
             text, structured = tool["handler"](params.get("arguments") or {})
             result = {"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": False}
         except ToolError as e:

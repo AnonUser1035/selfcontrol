@@ -14,6 +14,7 @@
 #import "LaunchctlHelper.h"
 #import "HostFileBlockerSet.h"
 #import "SCScheduleUtilities.h"
+#import "SCBlockHistory.h"
 
 NSTimeInterval METHOD_LOCK_TIMEOUT = 5.0;
 NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for checkups, because we'd prefer not to have tons pile up
@@ -132,6 +133,7 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
 
     [SCSentry addBreadcrumb: @"Daemon added block successfully" category: @"daemon"];
     NSLog(@"INFO: Block successfully added.");
+    [self recordHistory];
 
     [[SCDaemon sharedDaemon] resetInactivityTimer];
     [[SCDaemon sharedDaemon] startCheckupTimer];
@@ -274,6 +276,7 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
 
     [SCSentry addBreadcrumb: @"Daemon extended block successfully" category: @"daemon"];
     NSLog(@"INFO: Block successfully extended.");
+    [self recordHistory];
     reply(nil);
     
     [[SCDaemon sharedDaemon] resetInactivityTimer];
@@ -294,6 +297,7 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
     }
 
     BOOL shouldRunIntegrityCheck = NO;
+    BOOL removedBlock = NO;
     if(![SCBlockUtilities anyBlockIsRunning]) {
         // No block appears to be running at all in our settings.
         // Most likely, the user removed it trying to get around the block. Boo!
@@ -305,6 +309,7 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
         [SCSentry captureMessage: @"Checkup ran and no active block found! Removing block, tampering suspected..."];
         
         [SCHelperToolUtilities removeBlock];
+        removedBlock = YES;
 
         [SCHelperToolUtilities sendConfigurationChangedNotification];
         
@@ -322,6 +327,7 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
         NSLog(@"INFO: Checkup ran, block expired, removing block.");
         
         [SCHelperToolUtilities removeBlock];
+        removedBlock = YES;
 
         [SCHelperToolUtilities sendConfigurationChangedNotification];
 
@@ -337,6 +343,9 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
         shouldRunIntegrityCheck = YES;
     }
     
+    // fork: close the block in the history
+    if (removedBlock) [self recordHistory];
+
     [[SCDaemon sharedDaemon] resetInactivityTimer];
     [self.daemonMethodLock unlock];
     
@@ -436,6 +445,9 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
 }
 
 + (void)checkSchedules {
+    // before one-offs that just ended are deleted below
+    [self recordHistory];
+
     SCSettings* settings = [SCSettings sharedSettings];
     NSArray* schedules = [settings valueForKey: @"Schedules"];
     if (![schedules isKindOfClass: [NSArray class]] || schedules.count == 0) return;
@@ -539,9 +551,39 @@ NSTimeInterval CHECKUP_LOCK_TIMEOUT = 0.5; // use a shorter lock timeout for che
         if (addedSites) {
             [SCHelperToolUtilities clearCachesIfRequested];
         }
+        [self recordHistory];
     }
 
     [self.daemonMethodLock unlock];
+}
+
+#pragma mark - Block history (fork)
+
++ (void)recordHistory {
+    // the daemon is the only writer, so it keeps the history in memory and only reads the file once
+    static NSDictionary* history = nil;
+    static BOOL loaded = NO;
+    @synchronized ([SCBlockHistory class]) {
+        if (!loaded) {
+            history = [SCBlockHistory readHistory];
+            loaded = YES;
+        }
+        SCSettings* settings = [SCSettings sharedSettings];
+        id blockEnd = [settings valueForKey: @"BlockEndDate"];
+        BOOL changed = NO;
+        history = [SCBlockHistory history: history
+                     byRecordingSchedules: [settings valueForKey: @"Schedules"]
+                             blockRunning: [SCBlockUtilities modernBlockIsRunning]
+                                 blockEnd: [blockEnd isKindOfClass: [NSDate class]] ? blockEnd : nil
+                                   atDate: [NSDate date]
+                                  changed: &changed];
+        if (changed) {
+            NSError* err = nil;
+            if (![SCBlockHistory writeHistory: history error: &err]) {
+                NSLog(@"WARNING: Couldn't write the block history: %@", err);
+            }
+        }
+    }
 }
 
 @end

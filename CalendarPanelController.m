@@ -8,6 +8,7 @@
 #import "CalendarPanelController.h"
 #import "SCWeekCalendarView.h"
 #import "SCScheduleUtilities.h"
+#import "SCBlockHistory.h"
 #import "SCSettings.h"
 #import "SCUIUtilities.h"
 #import "SCXPCClient.h"
@@ -41,9 +42,9 @@ static NSError* SCDisplayableError(NSError* err) {
     return err;
 }
 
+// in the current time zone: never keep one of these across a time zone change (see -[CalendarPanelController calendar])
 static NSCalendar* SCPanelCalendar(void) {
-    NSCalendar* calendar = [[NSCalendar alloc] initWithCalendarIdentifier: NSCalendarIdentifierGregorian];
-    calendar.timeZone = [NSTimeZone systemTimeZone];
+    NSCalendar* calendar = [SCScheduleUtilities currentCalendar];
     calendar.locale = [NSLocale currentLocale];
     calendar.firstWeekday = [NSCalendar currentCalendar].firstWeekday;
     return calendar;
@@ -309,6 +310,9 @@ static CGFloat const kFormWidth = 252;
 
     NSTextField* label = SCLabel(self.extending ? @"Extend until" : @"Block until", 13, NSFontWeightRegular, [NSColor labelColor]);
     _picker = [NSDatePicker new];
+    NSCalendar* calendar = SCPanelCalendar();
+    _picker.calendar = calendar;
+    _picker.timeZone = calendar.timeZone;
     _picker.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
     _picker.datePickerElements = NSDatePickerElementFlagHourMinute;
     _picker.dateValue = self.initialDate;
@@ -371,7 +375,8 @@ static CGFloat const kFormWidth = 252;
 
 @property (nonatomic, strong) SCXPCClient* xpc;
 @property (nonatomic, weak) id<SCMenuBarTarget> target;
-@property (nonatomic, strong) NSCalendar* calendar;
+// always in the current time zone: the menu bar app runs for days, and the Mac's time zone can change meanwhile
+@property (nonatomic, readonly) NSCalendar* calendar;
 
 @property (nonatomic, copy) NSArray<NSDictionary*>* schedules;
 @property (nonatomic, assign) BOOL blockRunning;
@@ -408,6 +413,8 @@ static CGFloat const kFormWidth = 252;
 
 @implementation CalendarPanelController
 
+@synthesize calendar = _calendar;
+
 - (instancetype)initWithXPCClient:(SCXPCClient*)xpc target:(id<SCMenuBarTarget>)target {
     if (self = [super initWithNibName: nil bundle: nil]) {
         _xpc = xpc;
@@ -416,13 +423,34 @@ static CGFloat const kFormWidth = 252;
         _schedules = @[];
         _selectedDay = [_calendar startOfDayForDate: [NSDate date]];
         _actionMenuState = -1;
+        [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(timeZoneChanged:)
+                                                     name: NSSystemTimeZoneDidChangeNotification object: nil];
     }
     return self;
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_refreshTimer invalidate];
     [_noteTimer invalidate];
+}
+
+- (NSCalendar*)calendar {
+    NSTimeZone* zone = [SCScheduleUtilities currentTimeZone];
+    if (![_calendar.timeZone isEqualToTimeZone: zone]) {
+        NSCalendar* previous = _calendar;
+        _calendar = SCPanelCalendar();
+        // keep the same day selected: it's stored as that day's midnight in the old zone
+        if (_selectedDay != nil) {
+            NSDateComponents* day = [previous components: NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate: _selectedDay];
+            _selectedDay = [_calendar dateFromComponents: day] ?: [_calendar startOfDayForDate: [NSDate date]];
+        }
+    }
+    return _calendar;
+}
+
+- (void)timeZoneChanged:(NSNotification*)note {
+    if (self.isViewLoaded) [self refresh];
 }
 
 #pragma mark Building
@@ -753,21 +781,33 @@ static CGFloat const kFormWidth = 252;
 
 - (void)reloadEvents {
     NSDate* now = [NSDate date];
+    NSCalendar* calendar = self.calendar; // first: it moves selectedDay if the time zone changed
     NSDate* first = [self firstDayShown];
-    NSDate* end = [self.calendar dateByAddingUnit: NSCalendarUnitDay value: [self daysShown] toDate: first options: 0];
+    NSDate* end = [calendar dateByAddingUnit: NSCalendarUnitDay value: [self daysShown] toDate: first options: 0];
     NSDate* noticeEnd = [now dateByAddingTimeInterval: SCScheduleChangeNoticeMinutes * 60];
     long noticeHours = (long)(SCScheduleChangeNoticeMinutes / 60);
 
+    // What already happened comes from the daemon's history, so it stays put once it's over even if its schedule
+    // is deleted or changed (one-offs are deleted as soon as they end). Before the history starts (or with an older
+    // daemon that doesn't keep one) past windows are worked out from the schedules, as they always were.
+    NSDictionary* history = [SCBlockHistory readHistory];
+    NSDate* historySince = [SCBlockHistory sinceDateInHistory: history];
+
     NSMutableArray<SCCalendarEvent*>* events = [NSMutableArray array];
+    NSMutableArray<NSArray<NSDate*>*>* runningWindows = [NSMutableArray array];
     NSDate* runningWindowsEnd = nil;
     for (NSDictionary* schedule in self.schedules) {
         if (![schedule isKindOfClass: [NSDictionary class]]) continue;
         NSString* title = [self titleForSchedule: schedule];
         for (NSDictionary* occurrence in [SCScheduleUtilities occurrencesForSchedule: schedule overlappingFrom: first to: end]) {
+            NSDate* occurrenceEnd = occurrence[SCOccurrenceKeyEnd];
+            if (historySince != nil && [occurrenceEnd compare: now] != NSOrderedDescending && [occurrenceEnd compare: historySince] == NSOrderedDescending) {
+                continue; // over, and the history has what actually happened
+            }
             SCCalendarEvent* event = [SCCalendarEvent new];
             event.title = title;
             event.start = occurrence[SCOccurrenceKeyStart];
-            event.end = occurrence[SCOccurrenceKeyEnd];
+            event.end = occurrenceEnd;
             event.dateString = occurrence[SCOccurrenceKeyDate];
             event.schedule = schedule;
             event.color = [self colorForSchedule: schedule];
@@ -784,6 +824,7 @@ static CGFloat const kFormWidth = 252;
                 event.earliestEnd = event.end;
                 event.lockedReason = @"Running now. You can only extend it.";
                 runningWindowsEnd = runningWindowsEnd ? [runningWindowsEnd laterDate: event.end] : event.end;
+                [runningWindows addObject: @[event.start, event.end]];
             } else if ([event.start compare: noticeEnd] == NSOrderedAscending) {
                 event.state = SCCalendarEventStateLocked;
                 event.startAdjustable = YES;
@@ -801,8 +842,74 @@ static CGFloat const kFormWidth = 252;
         }
     }
 
-    // the part of the running block no scheduled window accounts for (a block started by hand, or extended)
-    if (self.blockRunning && self.blockEnd != nil && [self.blockEnd compare: now] == NSOrderedDescending) {
+    BOOL showedRunningBlock = NO;
+    if (history != nil) {
+        // scheduled windows that are over (one that's still running is shown from its schedule, above)
+        NSMutableArray<NSArray<NSDate*>*>* covered = [runningWindows mutableCopy];
+        NSDate* lookFrom = [calendar dateByAddingUnit: NSCalendarUnitDay value: -1 toDate: first options: 0];
+        for (NSDictionary* window in [SCBlockHistory windowsInHistory: history overlappingFrom: lookFrom to: end]) {
+            NSDate* start = window[SCHistoryKeyStart];
+            NSDate* windowEnd = window[SCHistoryKeyEnd];
+            [covered addObject: @[start, windowEnd]];
+            if ([windowEnd compare: now] == NSOrderedDescending || [windowEnd compare: first] != NSOrderedDescending) continue;
+
+            NSString* scheduleID = [window[SCHistoryKeyScheduleID] isKindOfClass: [NSString class]] ? window[SCHistoryKeyScheduleID] : @"";
+            NSString* name = [window[SCHistoryKeyName] isKindOfClass: [NSString class]] ? window[SCHistoryKeyName] : nil;
+            NSInteger sites = [window[SCHistoryKeySiteCount] integerValue];
+            NSMutableDictionary* lookalike = [@{ SCScheduleKeyID: scheduleID } mutableCopy]; // for the schedule's color
+            if (name.length > 0) lookalike[SCScheduleKeyName] = name;
+
+            SCCalendarEvent* event = [SCCalendarEvent new];
+            event.title = name.length > 0 ? name : [NSString stringWithFormat: @"%ld site%@", (long)sites, sites == 1 ? @"" : @"s"];
+            event.start = start;
+            event.end = windowEnd;
+            event.color = [self colorForSchedule: lookalike];
+            event.state = SCCalendarEventStatePast;
+            event.historical = YES;
+            event.siteCount = sites;
+            // a weekly schedule that still exists can be opened from it
+            NSDictionary* schedule = [SCScheduleUtilities scheduleWithID: scheduleID inSchedules: self.schedules];
+            if (schedule != nil && ![SCScheduleUtilities isOneOffSchedule: schedule]) event.schedule = schedule;
+            event.lockedReason = @"This block is over.";
+            [events addObject: event];
+        }
+
+        // blocking that no scheduled window accounts for: blocks started by hand, and extensions
+        for (NSDictionary* block in [SCBlockHistory blocksInHistory: history overlappingFrom: first to: end]) {
+            BOOL open = [block[SCHistoryKeyOpen] boolValue];
+            BOOL current = open && self.blockRunning && self.blockEnd != nil && [self.blockEnd compare: now] == NSOrderedDescending;
+            NSDate* blockEnd = block[SCHistoryKeyEnd];
+            if (current) blockEnd = [blockEnd laterDate: self.blockEnd]; // the settings can be a moment ahead of the history
+            else if (open) blockEnd = [blockEnd earlierDate: now];        // ...or behind it
+            NSArray* pieces = [SCScheduleUtilities windows: @[@[block[SCHistoryKeyStart], blockEnd]] bySubtracting: covered];
+            for (NSArray<NSDate*>* piece in pieces) {
+                if ([piece[1] timeIntervalSinceDate: piece[0]] < 60) continue; // seconds between a window and its block starting
+                SCCalendarEvent* event = [SCCalendarEvent new];
+                event.title = @"Blocking";
+                event.start = piece[0];
+                event.end = piece[1];
+                event.color = [NSColor controlAccentColor];
+                if (current && [piece[1] compare: now] == NSOrderedDescending) {
+                    event.state = SCCalendarEventStateRunning;
+                    event.isRunningBlock = YES;
+                    event.endAdjustable = YES;
+                    event.earliestEnd = self.blockEnd;
+                    event.lockedReason = @"Running now. You can only extend it.";
+                    showedRunningBlock = YES;
+                } else {
+                    event.state = SCCalendarEventStatePast;
+                    event.historical = YES;
+                    event.lockedReason = @"This block is over.";
+                }
+                [events addObject: event];
+            }
+        }
+    }
+
+    // the part of the running block no scheduled window accounts for (a block started by hand, or extended),
+    // when the history doesn't have it yet
+    BOOL historyHasRunningBlock = showedRunningBlock || (history != nil && [self historyHasOpenBlock: history]);
+    if (!historyHasRunningBlock && self.blockRunning && self.blockEnd != nil && [self.blockEnd compare: now] == NSOrderedDescending) {
         NSDate* from = runningWindowsEnd != nil ? [runningWindowsEnd laterDate: now] : now;
         if ([self.blockEnd timeIntervalSinceDate: from] >= 60 && [from compare: end] == NSOrderedAscending && [self.blockEnd compare: first] == NSOrderedDescending) {
             SCCalendarEvent* event = [SCCalendarEvent new];
@@ -819,14 +926,25 @@ static CGFloat const kFormWidth = 252;
         }
     }
 
+    self.calendarView.calendar = calendar;
     self.calendarView.firstDay = first;
     self.calendarView.dayCount = [self daysShown];
     self.calendarView.now = now;
     self.calendarView.events = events;
+    self.headerView.calendar = calendar;
     self.headerView.firstDay = first;
     self.headerView.now = now;
     self.emptyLabel.hidden = events.count > 0 || self.calendarView.draftStart != nil;
     [self updateNavigation];
+}
+
+- (BOOL)historyHasOpenBlock:(NSDictionary*)history {
+    NSArray* blocks = history[SCHistoryKeyBlocks];
+    if (![blocks isKindOfClass: [NSArray class]]) return NO;
+    for (NSDictionary* block in [blocks reverseObjectEnumerator]) {
+        if ([block isKindOfClass: [NSDictionary class]] && [block[SCHistoryKeyOpen] boolValue]) return YES;
+    }
+    return NO;
 }
 
 - (void)updateNavigation {
@@ -1094,11 +1212,9 @@ static CGFloat const kFormWidth = 252;
         [self showNote: problem relativeToRect: self.actionButton.bounds ofView: self.actionButton];
         return;
     }
-    NSDate* now = [NSDate date];
     NSMutableDictionary* block = [SCScheduleUtilities oneOffScheduleWithName: kQuickBlockName
-                                                                        date: [SCScheduleUtilities dateStringForDate: now]
-                                                                 startMinute: SCMinuteOfDay(now, self.calendar)
-                                                                   endMinute: SCMinuteOfDay(end, self.calendar)
+                                                                       start: [NSDate date]
+                                                                         end: end
                                                                    blocklist: sites
                                                                blockSettings: [self currentBlockSettings]];
     [self pushSchedules: [self.schedules arrayByAddingObject: block] passwordlessOnly: NO completion:^(NSError* error) {
@@ -1218,19 +1334,17 @@ static CGFloat const kFormWidth = 252;
     form.onAdd = ^(NSString* name, BOOL repeatWeekly, NSArray<NSString*>* sites) {
         typeof(self) strongSelf = weakSelf;
         if (strongSelf == nil) return;
-        NSInteger startMinute = SCMinuteOfDay(start, strongSelf.calendar);
-        NSInteger endMinute = SCMinuteOfDay(end, strongSelf.calendar);
+        NSCalendar* calendar = strongSelf.calendar;
         NSMutableDictionary* schedule = repeatWeekly
             ? [SCScheduleUtilities scheduleWithName: name
-                                           weekdays: @[@([strongSelf.calendar component: NSCalendarUnitWeekday fromDate: start])]
-                                        startMinute: startMinute
-                                          endMinute: endMinute
+                                           weekdays: @[@([calendar component: NSCalendarUnitWeekday fromDate: start])]
+                                        startMinute: SCMinuteOfDay(start, calendar)
+                                          endMinute: SCMinuteOfDay(end, calendar)
                                           blocklist: sites
                                       blockSettings: [strongSelf currentBlockSettings]]
             : [SCScheduleUtilities oneOffScheduleWithName: name
-                                                     date: [SCScheduleUtilities dateStringForDate: start]
-                                              startMinute: startMinute
-                                                endMinute: endMinute
+                                                    start: start
+                                                      end: end
                                                 blocklist: sites
                                             blockSettings: [strongSelf currentBlockSettings]];
         [weakForm setBusy: YES];
@@ -1312,9 +1426,8 @@ static CGFloat const kFormWidth = 252;
         NSDate* extraStart = later ? event.end : start;
         NSDate* extraEnd = later ? end : event.start;
         NSMutableDictionary* extra = [SCScheduleUtilities oneOffScheduleWithName: schedule[SCScheduleKeyName]
-                                                                            date: [SCScheduleUtilities dateStringForDate: extraStart]
-                                                                     startMinute: SCMinuteOfDay(extraStart, self.calendar)
-                                                                       endMinute: SCMinuteOfDay(extraEnd, self.calendar)
+                                                                           start: extraStart
+                                                                             end: extraEnd
                                                                        blocklist: schedule[SCScheduleKeyBlocklist] ?: @[]
                                                                    blockSettings: schedule[SCScheduleKeyBlockSettings] ?: @{}];
         updated = [self.schedules arrayByAddingObject: extra];
@@ -1384,8 +1497,11 @@ static CGFloat const kFormWidth = 252;
         [stack addArrangedSubview: row];
     }
 
-    NSArray<NSString*>* sites = event.isRunningBlock ? nil : schedule[SCScheduleKeyBlocklist];
+    NSArray<NSString*>* sites = (event.isRunningBlock || event.historical) ? nil : schedule[SCScheduleKeyBlocklist];
     NSString* sitesText = event.isRunningBlock ? [SCUIUtilities blockTeaserStringWithMaxLength: 60] : [sites componentsJoinedByString: @", "];
+    if (event.historical && event.siteCount > 0) {
+        sitesText = [NSString stringWithFormat: @"Blocked %ld site%@", (long)event.siteCount, event.siteCount == 1 ? @"" : @"s"];
+    }
     if (sitesText.length > 0) {
         NSTextField* label = SCLabel(sitesText, 11, NSFontWeightRegular, [NSColor tertiaryLabelColor]);
         label.toolTip = [sites componentsJoinedByString: @"\n"];
@@ -1393,14 +1509,17 @@ static CGFloat const kFormWidth = 252;
         [stack addArrangedSubview: label];
     }
 
-    NSButton* button = event.isRunningBlock
-        ? [NSButton buttonWithTitle: @"Open SelfControl" target: self action: @selector(openMainWindow:)]
-        : [NSButton buttonWithTitle: @"Edit in Schedules…" target: self action: @selector(openScheduleForEvent:)];
-    button.identifier = schedule[SCScheduleKeyID];
-    button.controlSize = NSControlSizeSmall;
-    button.font = [NSFont systemFontOfSize: [NSFont smallSystemFontSize]];
-    [stack setCustomSpacing: 12 afterView: stack.arrangedSubviews.lastObject];
-    [stack addArrangedSubview: button];
+    // something that's over has nothing to edit, unless it was a weekly schedule that's still around
+    if (!event.historical || schedule != nil) {
+        NSButton* button = event.isRunningBlock
+            ? [NSButton buttonWithTitle: @"Open SelfControl" target: self action: @selector(openMainWindow:)]
+            : [NSButton buttonWithTitle: @"Edit in Schedules…" target: self action: @selector(openScheduleForEvent:)];
+        button.identifier = schedule[SCScheduleKeyID];
+        button.controlSize = NSControlSizeSmall;
+        button.font = [NSFont systemFontOfSize: [NSFont smallSystemFontSize]];
+        [stack setCustomSpacing: 12 afterView: stack.arrangedSubviews.lastObject];
+        [stack addArrangedSubview: button];
+    }
 
     return SCStackController(stack, width);
 }
@@ -1422,11 +1541,13 @@ static CGFloat const kFormWidth = 252;
         formatter.dateStyle = NSDateFormatterNoStyle;
         formatter.timeStyle = NSDateFormatterShortStyle;
     });
+    NSTimeZone* zone = [SCScheduleUtilities currentTimeZone];
+    if (![formatter.timeZone isEqualToTimeZone: zone]) formatter.timeZone = zone;
     return [formatter stringFromDate: date];
 }
 
 + (NSString*)dayStringForDate:(NSDate*)date atDate:(NSDate*)now {
-    NSCalendar* calendar = [NSCalendar currentCalendar];
+    NSCalendar* calendar = SCPanelCalendar();
     if ([calendar isDate: date inSameDayAsDate: now]) return @"Today";
     NSDate* tomorrow = [calendar dateByAddingUnit: NSCalendarUnitDay value: 1 toDate: now options: 0];
     if ([calendar isDate: date inSameDayAsDate: tomorrow]) return @"Tomorrow";

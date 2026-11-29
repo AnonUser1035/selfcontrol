@@ -61,6 +61,23 @@ static NSInteger const kMinutesPerDay = 24 * 60;
     return schedule;
 }
 
++ (NSMutableDictionary*)oneOffScheduleWithName:(NSString*)name
+                                         start:(NSDate*)start
+                                           end:(NSDate*)end
+                                     blocklist:(NSArray<NSString*>*)blocklist
+                                 blockSettings:(NSDictionary*)blockSettings {
+    NSCalendar* cal = [self calendar];
+    NSDateComponents* startComps = [cal components: NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute fromDate: start];
+    NSDateComponents* endComps = [cal components: NSCalendarUnitHour | NSCalendarUnitMinute fromDate: end];
+    NSString* dateString = [NSString stringWithFormat: @"%04ld-%02ld-%02ld", (long)startComps.year, (long)startComps.month, (long)startComps.day];
+    return [self oneOffScheduleWithName: name
+                                   date: dateString
+                            startMinute: startComps.hour * 60 + startComps.minute
+                              endMinute: endComps.hour * 60 + endComps.minute
+                              blocklist: blocklist
+                          blockSettings: blockSettings];
+}
+
 + (BOOL)isOneOffSchedule:(NSDictionary*)schedule {
     return [schedule[SCScheduleKeyDate] isKindOfClass: [NSString class]];
 }
@@ -207,12 +224,21 @@ static NSInteger const kMinutesPerDay = 24 * 60;
 
 #pragma mark - Time math
 
-+ (NSCalendar*)calendar {
-    // pick up time zone changes (e.g. travel) even in a long-running daemon
++ (NSTimeZone*)currentTimeZone {
+    // the system time zone is cached per process until it's reset, so without this a daemon or menu bar app
+    // that's been running since before the user travelled keeps using the old zone
     [NSTimeZone resetSystemTimeZone];
+    return [NSTimeZone systemTimeZone];
+}
+
++ (NSCalendar*)currentCalendar {
     NSCalendar* cal = [[NSCalendar alloc] initWithCalendarIdentifier: NSCalendarIdentifierGregorian];
-    cal.timeZone = [NSTimeZone systemTimeZone];
+    cal.timeZone = [self currentTimeZone];
     return cal;
+}
+
++ (NSCalendar*)calendar {
+    return [self currentCalendar];
 }
 
 // wall-clock time `minute` on the day containing `day`, offset by `dayOffset` days.
@@ -486,6 +512,10 @@ static NSArray<NSArray<NSDate*>*>* SCSubtractWindows(NSArray<NSArray<NSDate*>*>*
         [result addObjectsFromArray: pieces];
     }
     return result;
+}
+
++ (NSArray<NSArray<NSDate*>*>*)windows:(NSArray<NSArray<NSDate*>*>*)windows bySubtracting:(NSArray<NSArray<NSDate*>*>*)cover {
+    return SCSubtractWindows(windows, cover);
 }
 
 // earliest moment of `windows` within [from, to), ignoring slivers under a second; nil if none

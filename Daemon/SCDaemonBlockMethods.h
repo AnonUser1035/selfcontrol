@@ -38,6 +38,10 @@ NS_ASSUME_NONNULL_BEGIN
 // starts or extends a block if any schedule's window is active right now. Called on a timer by SCDaemon.
 + (void)checkSchedules;
 
+// fork: brings the block history (SCBlockHistory) up to date with the schedules and the running block,
+// writing it out if anything changed. Safe to call from any thread, with or without daemonMethodLock.
++ (void)recordHistory;
+
 @end
 
 NS_ASSUME_NONNULL_END
